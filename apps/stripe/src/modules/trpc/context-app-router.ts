@@ -3,6 +3,7 @@ import { type inferAsyncReturnType } from "@trpc/server";
 import { type FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch";
 import { type Client } from "urql";
 
+import { env } from "@/lib/env";
 import { type AppConfigRepo } from "@/modules/app-config/repositories/app-config-repo";
 import { appConfigRepoImpl } from "@/modules/app-config/repositories/app-config-repo-impl";
 
@@ -14,7 +15,9 @@ export const createTrpcContextAppRouter = async ({ req }: FetchCreateContextFnOp
     jwks: undefined as undefined | string,
     apiClient: null as Client | null,
     configRepo: appConfigRepoImpl as AppConfigRepo,
-    appUrl: req.headers.get("origin"),
+    // Prefer the configured public app URL for Stripe webhook creation; the
+    // request Origin header is client-controlled and should only be a dev fallback.
+    appUrl: env.APP_API_BASE_URL?.replace(/\/+$/, "") || req.headers.get("origin"),
   };
 };
 
