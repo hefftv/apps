@@ -19,7 +19,10 @@ import {
   mockedStripeRestrictedKeyTest,
 } from "@/__tests__/mocks/mocked-stripe-restricted-key";
 import { mockedSaleorApiUrl } from "@/__tests__/mocks/saleor-api-url";
-import { mockStripeWebhookSecret } from "@/__tests__/mocks/stripe-webhook-secret";
+import {
+  mockStripeThinWebhookSecret,
+  mockStripeWebhookSecret,
+} from "@/__tests__/mocks/stripe-webhook-secret";
 import { TEST_Procedure } from "@/__tests__/trpc-testing-procedure";
 import { BaseError } from "@/lib/errors";
 import { AppRootConfig } from "@/modules/app-config/domain/app-root-config";
@@ -154,7 +157,7 @@ describe("UpdateStripeConfigTrpcHandler", () => {
   describe("rotating the restricted key", () => {
     const rotatedKey = "rk_live_rotated";
 
-    it("Keeps the existing webhook when the new key can reach it", async () => {
+    it("Keeps the existing webhook and thin destination when the new key can reach both", async () => {
       const { caller, webhookManager } = getTestCaller();
 
       vi.spyOn(StripeAuthValidator.prototype, "validateStripeAuth").mockResolvedValue(ok(null));
@@ -162,7 +165,11 @@ describe("UpdateStripeConfigTrpcHandler", () => {
       const isReachable = vi
         .spyOn(webhookManager, "isWebhookReachableWithKey")
         .mockResolvedValue(ok(true));
+      const isThinReachable = vi
+        .spyOn(webhookManager, "isThinDestinationReachableWithKey")
+        .mockResolvedValue(ok(true));
       const createWebhook = vi.spyOn(webhookManager, "createWebhook");
+      const createThin = vi.spyOn(webhookManager, "createThinEventDestination");
       const removeWebhook = vi.spyOn(webhookManager, "removeWebhook");
 
       await caller.testProcedure({ ...validInput, name: "config-name", restrictedKey: rotatedKey });
@@ -173,11 +180,101 @@ describe("UpdateStripeConfigTrpcHandler", () => {
         webhookId: mockedStripeConfig.webhookId,
         restrictedKey: rotatedKey,
       });
+      expect(isThinReachable).toHaveBeenCalledWith({
+        thinWebhookId: mockedStripeConfig.thinWebhookId,
+        restrictedKey: rotatedKey,
+      });
       expect(savedConfig.restrictedKey).toBe(rotatedKey);
       expect(savedConfig.webhookId).toBe(mockedStripeConfig.webhookId);
+      expect(savedConfig.thinWebhookId).toBe(mockedStripeConfig.thinWebhookId);
       expect(createWebhook).not.toHaveBeenCalled();
+      expect(createThin).not.toHaveBeenCalled();
       expect(removeWebhook).not.toHaveBeenCalled();
       expect(clearProblemsForConfig).toHaveBeenCalledWith(mockedConfigurationId);
+    });
+
+    it("Creates only the thin destination when the v1 webhook is reachable but the stored config has no thin destination", async () => {
+      const { caller, webhookManager } = getTestCaller();
+      const legacyConfig = StripeConfig.create({
+        id: mockedStripeConfig.id,
+        name: mockedStripeConfig.name,
+        publishableKey: mockedStripeConfig.publishableKey,
+        restrictedKey: mockedStripeConfig.restrictedKey,
+        webhookSecret: mockedStripeConfig.webhookSecret,
+        webhookId: mockedStripeConfig.webhookId,
+      })._unsafeUnwrap();
+      vi.mocked(mockedAppConfigRepo.getRootConfig).mockResolvedValue(
+        ok(new AppRootConfig({}, { [mockedConfigurationId]: legacyConfig })),
+      );
+
+      vi.spyOn(StripeAuthValidator.prototype, "validateStripeAuth").mockResolvedValue(ok(null));
+      vi.spyOn(webhookManager, "isWebhookReachableWithKey").mockResolvedValue(ok(true));
+      const createWebhook = vi.spyOn(webhookManager, "createWebhook");
+      const isThinReachable = vi.spyOn(webhookManager, "isThinDestinationReachableWithKey");
+      const createThin = vi
+        .spyOn(webhookManager, "createThinEventDestination")
+        .mockResolvedValue(ok({ id: "ed_new", secret: mockStripeThinWebhookSecret }));
+
+      await caller.testProcedure({ ...validInput, name: "config-name", restrictedKey: rotatedKey });
+
+      const savedConfig = vi.mocked(mockedAppConfigRepo.saveStripeConfig).mock.calls[0][0].config;
+
+      expect(createWebhook).not.toHaveBeenCalled();
+      expect(isThinReachable).not.toHaveBeenCalled();
+      expect(createThin).toHaveBeenCalledWith(
+        { name: "config-name", restrictedKey: rotatedKey, configurationId: mockedConfigurationId },
+        {
+          saleorApiUrl: mockedSaleorApiUrl,
+          appUrl: "https://localhost:3000",
+          appId: mockedSaleorAppId,
+        },
+      );
+      expect(savedConfig.webhookId).toBe(legacyConfig.webhookId);
+      expect(savedConfig.thinWebhookId).toBe("ed_new");
+      expect(savedConfig.thinWebhookSecret).toBe(mockStripeThinWebhookSecret);
+    });
+
+    it("Recreates only the thin destination when the stored thin destination is missing for the new key", async () => {
+      const { caller, webhookManager } = getTestCaller();
+
+      vi.spyOn(StripeAuthValidator.prototype, "validateStripeAuth").mockResolvedValue(ok(null));
+      vi.spyOn(webhookManager, "isWebhookReachableWithKey").mockResolvedValue(ok(true));
+      vi.spyOn(webhookManager, "isThinDestinationReachableWithKey").mockResolvedValue(ok(false));
+      const createWebhook = vi.spyOn(webhookManager, "createWebhook");
+      const createThin = vi
+        .spyOn(webhookManager, "createThinEventDestination")
+        .mockResolvedValue(ok({ id: "ed_new", secret: "whsec_thin_new" }));
+      const removeWebhook = vi.spyOn(webhookManager, "removeWebhook");
+
+      await caller.testProcedure({ ...validInput, name: "config-name", restrictedKey: rotatedKey });
+
+      const savedConfig = vi.mocked(mockedAppConfigRepo.saveStripeConfig).mock.calls[0][0].config;
+
+      expect(createWebhook).not.toHaveBeenCalled();
+      expect(createThin).toHaveBeenCalledOnce();
+      expect(removeWebhook).not.toHaveBeenCalled();
+      expect(savedConfig.webhookId).toBe(mockedStripeConfig.webhookId);
+      expect(savedConfig.thinWebhookId).toBe("ed_new");
+    });
+
+    it("Aborts when the thin destination cannot be verified with the new key", async () => {
+      const { caller, webhookManager } = getTestCaller();
+
+      vi.spyOn(StripeAuthValidator.prototype, "validateStripeAuth").mockResolvedValue(ok(null));
+      vi.spyOn(webhookManager, "isWebhookReachableWithKey").mockResolvedValue(ok(true));
+      vi.spyOn(webhookManager, "isThinDestinationReachableWithKey").mockResolvedValue(
+        err(new StripeWebhookManagerErrors.CantFetchEventDestinationError("Stripe is down")),
+      );
+      const createThin = vi.spyOn(webhookManager, "createThinEventDestination");
+
+      await expect(
+        caller.testProcedure({ ...validInput, restrictedKey: rotatedKey }),
+      ).rejects.toThrowErrorMatchingInlineSnapshot(
+        `[TRPCError: Couldn't verify the existing Stripe thin event destination with the new key. Ensure the key can read and write v2 Event Destinations, then try again.]`,
+      );
+
+      expect(createThin).not.toHaveBeenCalled();
+      expect(mockedAppConfigRepo.saveStripeConfig).not.toHaveBeenCalled();
     });
 
     it("Recreates the webhook when the key points to another Stripe account", async () => {
@@ -190,6 +287,8 @@ describe("UpdateStripeConfigTrpcHandler", () => {
         ok({
           id: "wh_new",
           secret: mockStripeWebhookSecret,
+          thinId: "ed_new",
+          thinSecret: "whsec_thin_new",
         }),
       );
       const removeWebhook = vi.spyOn(webhookManager, "removeWebhook").mockResolvedValue(ok(null));
@@ -201,8 +300,11 @@ describe("UpdateStripeConfigTrpcHandler", () => {
       expect(createWebhook).toHaveBeenCalledOnce();
       expect(savedConfig.webhookId).toBe("wh_new");
       expect(savedConfig.webhookSecret).toBe(mockStripeWebhookSecret);
+      expect(savedConfig.thinWebhookId).toBe("ed_new");
+      expect(savedConfig.thinWebhookSecret).toBe("whsec_thin_new");
       expect(removeWebhook).toHaveBeenCalledWith({
         webhookId: mockedStripeConfig.webhookId,
+        thinWebhookId: mockedStripeConfig.thinWebhookId,
         restrictedKey: mockedStripeRestrictedKey,
       });
     });
@@ -279,7 +381,12 @@ describe("UpdateStripeConfigTrpcHandler", () => {
       vi.spyOn(StripeAuthValidator.prototype, "validateStripeAuth").mockResolvedValue(ok(null));
       vi.spyOn(webhookManager, "isWebhookReachableWithKey").mockResolvedValue(ok(false));
       vi.spyOn(webhookManager, "createWebhook").mockResolvedValue(
-        ok({ id: "wh_test_new", secret: mockStripeWebhookSecret }),
+        ok({
+          id: "wh_test_new",
+          secret: mockStripeWebhookSecret,
+          thinId: "ed_test_new",
+          thinSecret: "whsec_thin_test_new",
+        }),
       );
       vi.spyOn(webhookManager, "removeWebhook").mockResolvedValue(ok(null));
 
@@ -294,6 +401,7 @@ describe("UpdateStripeConfigTrpcHandler", () => {
 
       expect(savedConfig.getStripeEnvValue()).toBe("TEST");
       expect(savedConfig.webhookId).toBe("wh_test_new");
+      expect(savedConfig.thinWebhookId).toBe("ed_test_new");
     });
   });
 

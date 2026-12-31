@@ -33,6 +33,8 @@ describe("AppRootConfig", () => {
             "name": "config-name",
             "publishableKey": "pk_live_1",
             "restrictedKey": "rk_live_AAAAABBBBCCCCCEEEEEEEFFFFFGGGGG",
+            "thinWebhookId": "ed_123456789",
+            "thinWebhookSecret": "whsec_THIN_XYZ",
             "webhookId": "wh_123456789",
             "webhookSecret": "whsec_XYZ",
           },

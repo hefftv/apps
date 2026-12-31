@@ -211,7 +211,10 @@ export class UpdateStripeConfigTrpcHandler {
 
           /**
            * The stored webhook lives on the Stripe account the previous key pointed to. If the new
-           * key cannot see it, the configuration needs its own webhook on the new account.
+           * key cannot see it, the configuration needs its own webhook and thin-event destination on
+           * the new account. When the v1 webhook is still reachable (e.g. same-account key rotation
+           * or legacy config without a thin destination), keep it and only ensure the thin
+           * destination exists so we never create a duplicate v1 endpoint.
            */
           if (!webhookReachable.value) {
             const webhookCreationResult = await this.webhookManager.createWebhook(
@@ -287,6 +290,68 @@ export class UpdateStripeConfigTrpcHandler {
               }),
               restrictedKey: existingConfig.restrictedKey,
             });
+          } else {
+            const existingThinWebhookId = existingConfig.thinWebhookId;
+            let thinDestinationMissing = !existingThinWebhookId;
+
+            if (existingThinWebhookId) {
+              const thinReachable = await this.webhookManager.isThinDestinationReachableWithKey({
+                thinWebhookId: existingThinWebhookId,
+                restrictedKey,
+              });
+
+              if (thinReachable.isErr()) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message:
+                    "Couldn't verify the existing Stripe thin event destination with the new key. Ensure the key can read and write v2 Event Destinations, then try again.",
+                });
+              }
+
+              thinDestinationMissing = !thinReachable.value;
+            }
+
+            if (thinDestinationMissing) {
+              const thinCreationResult = await this.webhookManager.createThinEventDestination(
+                {
+                  name: input.name,
+                  restrictedKey,
+                  configurationId: input.configId,
+                },
+                {
+                  saleorApiUrl: saleorApiUrl.value,
+                  appUrl: ctx.appUrl,
+                  appId: ctx.appId,
+                },
+              );
+
+              if (thinCreationResult.isErr()) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message:
+                    "Failed to create Stripe thin event destination. Please validate your credentials or contact support.",
+                });
+              }
+
+              const newThinSecret = createStripeWebhookSecret(thinCreationResult.value.secret);
+
+              if (newThinSecret.isErr()) {
+                captureException(
+                  new BaseError("Thin webhook secret from Stripe doesnt match expected format", {
+                    cause: newThinSecret.error,
+                  }),
+                );
+
+                throw new TRPCError({
+                  code: "INTERNAL_SERVER_ERROR",
+                  message:
+                    "Failed to create Stripe thin event destination. Secret is invalid. Please contact support.",
+                });
+              }
+
+              thinWebhookId = thinCreationResult.value.id;
+              thinWebhookSecret = newThinSecret.value;
+            }
           }
         }
 

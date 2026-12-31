@@ -339,6 +339,7 @@ describe("DynamodbAppConfigRepo", () => {
           createdAt: expect.any(String),
           modifiedAt: expect.any(String),
           stripeRk: expect.any(String),
+          stripeThinWhSecret: expect.any(String),
           stripeWhSecret: expect.any(String),
         },
         `
@@ -353,6 +354,8 @@ describe("DynamodbAppConfigRepo", () => {
           "modifiedAt": Any<String>,
           "stripePk": "pk_live_1",
           "stripeRk": Any<String>,
+          "stripeThinWhId": "ed_123456789",
+          "stripeThinWhSecret": Any<String>,
           "stripeWhId": "wh_123456789",
           "stripeWhSecret": Any<String>,
         }
