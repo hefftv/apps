@@ -6,10 +6,9 @@ import { env } from "@/lib/env";
 import { createLogger } from "@/lib/logger";
 import { withLoggerContext } from "@/lib/logger-context";
 import { saleorApp } from "@/lib/saleor-app";
+import { isSaleorApiUrlAllowed } from "@/modules/saleor/saleor-api-url-allowlist";
 
 const logger = createLogger("createAppRegisterHandler");
-
-const allowedUrlsPattern = env.ALLOWED_DOMAIN_PATTERN;
 
 const handler = createAppRegisterHandler({
   apl: saleorApp.apl,
@@ -20,22 +19,15 @@ const handler = createAppRegisterHandler({
    */
   allowedSaleorUrls: [
     (url) => {
-      if (allowedUrlsPattern) {
-        // we don't escape the pattern because it's not user input - it's an ENV variable controlled by us
-        const regex = new RegExp(allowedUrlsPattern);
+      const checkResult = isSaleorApiUrlAllowed(url, env.ALLOWED_DOMAIN_PATTERN);
 
-        const checkResult = regex.test(url);
-
-        if (!checkResult) {
-          logger.warn("Blocked installation attempt from disallowed Saleor instance", {
-            saleorApiUrl: url,
-          });
-        }
-
-        return checkResult;
+      if (!checkResult) {
+        logger.warn("Blocked installation attempt from disallowed Saleor instance", {
+          saleorApiUrl: url,
+        });
       }
 
-      return true;
+      return checkResult;
     },
   ],
   onAplSetFailed: async (_req, context) => {

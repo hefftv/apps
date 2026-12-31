@@ -70,6 +70,7 @@ describe("OrderCreatedUseCase", () => {
         saleor_checkout_id: "checkout-id",
       },
       description: "Saleor Order #123",
+      stripeAccount: "acct_test",
     });
   });
 

@@ -84,6 +84,7 @@ describe("TransactionChargeRequestedUseCase", () => {
     expect(spy).toHaveBeenCalledWith({
       id: mockedStripePaymentIntentId,
       idempotencyKey: mockedSaleorActionIdempotencyKey,
+      stripeAccount: "acct_test",
       metadata: {
         saleor_checkout_id: "mock-channel-1",
       },
@@ -115,6 +116,7 @@ describe("TransactionChargeRequestedUseCase", () => {
     expect(spy).toHaveBeenCalledWith({
       id: mockedStripePaymentIntentId,
       idempotencyKey: mockedSaleorActionIdempotencyKey,
+      stripeAccount: "acct_test",
       metadata: {
         saleor_checkout_id: "mock-channel-1",
       },
@@ -162,6 +164,7 @@ describe("TransactionChargeRequestedUseCase", () => {
     expect(spy).toHaveBeenCalledWith({
       id: mockedStripePaymentIntentId,
       idempotencyKey: mockedSaleorActionIdempotencyKey,
+      stripeAccount: "acct_test",
       metadata: {
         saleor_order_id: "order-id",
         saleor_order_number: "123",

@@ -173,6 +173,8 @@ export class UpdateStripeConfigTrpcHandler {
 
         let webhookId = existingConfig.webhookId;
         let webhookSecret = existingConfig.webhookSecret;
+        let thinWebhookId = existingConfig.thinWebhookId;
+        let thinWebhookSecret = existingConfig.thinWebhookSecret;
 
         if (keysChanged) {
           const rkValidationResult = await this.validateRk(restrictedKey);
@@ -235,6 +237,9 @@ export class UpdateStripeConfigTrpcHandler {
             }
 
             const newWebhookSecret = createStripeWebhookSecret(webhookCreationResult.value.secret);
+            const newThinWebhookSecret = webhookCreationResult.value.thinSecret
+              ? createStripeWebhookSecret(webhookCreationResult.value.thinSecret)
+              : undefined;
 
             if (newWebhookSecret.isErr()) {
               captureException(
@@ -250,8 +255,26 @@ export class UpdateStripeConfigTrpcHandler {
               });
             }
 
+            if (newThinWebhookSecret?.isErr()) {
+              captureException(
+                new BaseError("Thin webhook secret from Stripe doesnt match expected format", {
+                  cause: newThinWebhookSecret.error,
+                }),
+              );
+
+              throw new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message:
+                  "Failed to create Stripe webhook. Secret is invalid. Please contact support.",
+              });
+            }
+
             webhookId = webhookCreationResult.value.id;
             webhookSecret = newWebhookSecret.value;
+            thinWebhookId = webhookCreationResult.value.thinId;
+            thinWebhookSecret = newThinWebhookSecret?.isOk()
+              ? newThinWebhookSecret.value
+              : undefined;
 
             /**
              * Leftover endpoint on the previous account. Removal can fail (revoked key, webhook
@@ -259,6 +282,9 @@ export class UpdateStripeConfigTrpcHandler {
              */
             await this.webhookManager.removeWebhook({
               webhookId: existingConfig.webhookId,
+              ...(existingConfig.thinWebhookId && {
+                thinWebhookId: existingConfig.thinWebhookId,
+              }),
               restrictedKey: existingConfig.restrictedKey,
             });
           }
@@ -271,6 +297,8 @@ export class UpdateStripeConfigTrpcHandler {
           restrictedKey,
           webhookId,
           webhookSecret,
+          thinWebhookId,
+          thinWebhookSecret,
           customerCreationEnabled: input.customerCreationEnabled,
         });
 

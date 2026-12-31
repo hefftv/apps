@@ -14,6 +14,7 @@ import { createLogger } from "@/lib/logger";
 import { loggerContext } from "@/lib/logger-context";
 import { type AppConfigRepo } from "@/modules/app-config/repositories/app-config-repo";
 import { type StripeProblemReporter } from "@/modules/app-problems";
+import { connectAccountRepo } from "@/modules/connect/repositories/dynamodb/connect-account-repo";
 import { resolveSaleorMoneyFromStripePaymentIntent } from "@/modules/saleor/resolve-saleor-money-from-stripe-payment-intent";
 import { type SaleorApiUrl } from "@/modules/saleor/saleor-api-url";
 import {
@@ -101,6 +102,19 @@ export class TransactionChargeRequestedUseCase {
     });
 
     const restrictedKey = stripeConfigForThisChannel.value.restrictedKey;
+    const connectedAccount = await connectAccountRepo.getByChannelId(
+      { saleorApiUrl, appId },
+      channelId,
+    );
+
+    if (connectedAccount.isErr() || !connectedAccount.value) {
+      return err(
+        new AppIsNotConfiguredResponse(
+          appContextContainer.getContextValue(),
+          new BaseError("Connected account not found for this channel"),
+        ),
+      );
+    }
 
     const stripePaymentIntentsApi = this.stripePaymentIntentsApiFactory.create({
       key: restrictedKey,
@@ -114,6 +128,7 @@ export class TransactionChargeRequestedUseCase {
 
     const capturePaymentIntentResult = await stripePaymentIntentsApi.capturePaymentIntent({
       id: paymentIntentIdResult,
+      stripeAccount: connectedAccount.value.stripeAccountId,
       idempotencyKey: getIdempotencyKeyFromRequestedEventPayload(event),
       metadata: getSaleorOrderStripeMetadata(transaction),
     });

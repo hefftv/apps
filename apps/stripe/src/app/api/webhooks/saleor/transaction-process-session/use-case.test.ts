@@ -142,6 +142,7 @@ describe("TransactionProcessSessionUseCase", () => {
 
       expect(spy).toHaveBeenCalledWith({
         id: mockedStripePaymentIntentId,
+        stripeAccount: "acct_test",
       });
 
       expect(mockedTransationRecorder.getTransactionByStripePaymentIntentId).toHaveBeenCalledWith(

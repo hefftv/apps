@@ -124,9 +124,11 @@ export class StripePaymentIntentHandler {
   private async getPaymentMethodDetails(
     stripePaymentIntentsApi: IStripePaymentIntentsApi,
     paymentIntentId: StripePaymentIntentId,
+    stripeAccount?: string,
   ): Promise<SaleorPaymentMethodDetails | null> {
     const getPaymentIntentResult = await stripePaymentIntentsApi.getPaymentIntent({
       id: paymentIntentId,
+      stripeAccount,
     });
 
     if (getPaymentIntentResult.isErr()) {
@@ -163,6 +165,7 @@ export class StripePaymentIntentHandler {
     appId,
     saleorApiUrl,
     stripePaymentIntentsApi,
+    stripeAccount,
   }: {
     event: Stripe.Event;
     stripeEnv: StripeEnv;
@@ -170,6 +173,7 @@ export class StripePaymentIntentHandler {
     appId: string;
     saleorApiUrl: SaleorApiUrl;
     stripePaymentIntentsApi: IStripePaymentIntentsApi;
+    stripeAccount?: string;
   }): Promise<Result<TransactionEventReportVariablesResolver, PossibleErrors>> {
     if (!this.checkIfEventIsSupported(event)) {
       return err(new StripePaymentIntentHandler.NotSupportedEventError("Unsupported event type"));
@@ -203,6 +207,7 @@ export class StripePaymentIntentHandler {
     const paymentMethodDetails = await this.getPaymentMethodDetails(
       stripePaymentIntentsApi,
       stripePaymentIntentId,
+      stripeAccount,
     );
 
     switch (event.type) {

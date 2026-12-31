@@ -18,6 +18,8 @@ import { loggerContext } from "@/lib/logger-context";
 import { type StripeConfig } from "@/modules/app-config/domain/stripe-config";
 import { type AppConfigRepo } from "@/modules/app-config/repositories/app-config-repo";
 import { type StripeProblemReporter } from "@/modules/app-problems";
+import { connectAccountRepo } from "@/modules/connect/repositories/dynamodb/connect-account-repo";
+import { StripeConnectAccountsApi } from "@/modules/connect/stripe-connect-accounts-api";
 import { type ResolvedTransactionFlow } from "@/modules/resolved-transaction-flow";
 import { resolveSaleorMoneyFromStripePaymentIntent } from "@/modules/saleor/resolve-saleor-money-from-stripe-payment-intent";
 import { type SaleorApiUrl } from "@/modules/saleor/saleor-api-url";
@@ -70,6 +72,7 @@ import { RecordedTransaction } from "@/modules/transactions-recording/domain/rec
 import { type TransactionRecorderRepo } from "@/modules/transactions-recording/repositories/transaction-recorder-repo";
 
 import {
+  ParseError,
   parseTransactionInitializeSessionEventData,
   type TransactionInitializeSessionEventData,
   UnsupportedPaymentMethodError,
@@ -172,6 +175,8 @@ export class TransactionInitializeSessionUseCase {
     saleorApiUrl: SaleorApiUrl;
     appId: string;
     stripeCustomer: ResolvedStripeCustomer | null;
+    stripeAccount: string;
+    platformFeeBasisPoints: number;
   }): Result<CreatePaymentIntentArgs, InstanceType<typeof StripeMoney.ValdationError>> {
     return StripeMoney.createFromSaleorAmount({
       amount: args.event.action.amount,
@@ -180,6 +185,10 @@ export class TransactionInitializeSessionUseCase {
       const { sourceObject } = args.event;
       const order = sourceObject.__typename === "Order" ? sourceObject : null;
       const description = order ? getSaleorOrderStripeDescription(order) : undefined;
+      const platformFeeAmount = Math.min(
+        stripeMoney.amount,
+        Math.round((stripeMoney.amount * args.platformFeeBasisPoints) / 10000),
+      );
 
       return {
         metadata: {
@@ -194,6 +203,8 @@ export class TransactionInitializeSessionUseCase {
           }),
         },
         stripeMoney,
+        stripeAccount: args.stripeAccount,
+        applicationFeeAmount: platformFeeAmount > 0 ? platformFeeAmount : undefined,
         idempotencyKey: args.idempotencyKey,
         intentParams: {
           /*
@@ -326,6 +337,48 @@ export class TransactionInitializeSessionUseCase {
     });
 
     const restrictedKey = stripeConfigForThisChannel.value.restrictedKey;
+    const connectedAccount = await connectAccountRepo.getByChannelId(
+      { saleorApiUrl, appId },
+      event.sourceObject.channel.id,
+    );
+
+    if (connectedAccount.isErr() || !connectedAccount.value) {
+      const error = new ParseError("Connected account is required", {
+        props: {
+          publicMessage: "Connect this Saleor channel to a Stripe seller account before checkout.",
+          merchantMessage: "Connected account not found for this channel",
+        },
+      });
+
+      return ok(
+        new TransactionInitializeSessionUseCaseResponses.Failure({
+          transactionResult: this.resolveErrorTransactionResult(saleorTransactionFlow),
+          error,
+          appContext: appContextContainer.getContextValue(),
+        }),
+      );
+    }
+
+    const accountStatus = await new StripeConnectAccountsApi(restrictedKey).getAccountStatus(
+      connectedAccount.value.stripeAccountId,
+    );
+
+    if (accountStatus.isErr() || accountStatus.value.status !== "active") {
+      const error = new ParseError("Connected account is not ready", {
+        props: {
+          publicMessage: "Complete Stripe seller onboarding before checkout.",
+          merchantMessage: "Connected account card_payments capability is not active",
+        },
+      });
+
+      return ok(
+        new TransactionInitializeSessionUseCaseResponses.Failure({
+          transactionResult: this.resolveErrorTransactionResult(saleorTransactionFlow),
+          error,
+          appContext: appContextContainer.getContextValue(),
+        }),
+      );
+    }
 
     const stripePaymentIntentsApi = this.stripePaymentIntentsApiFactory.create({
       key: restrictedKey,
@@ -357,6 +410,8 @@ export class TransactionInitializeSessionUseCase {
       saleorApiUrl,
       appId,
       stripeCustomer,
+      stripeAccount: connectedAccount.value.stripeAccountId,
+      platformFeeBasisPoints: connectedAccount.value.platformFeeBasisPoints,
     });
 
     if (stripePaymentIntentParamsResult.isErr()) {
@@ -445,6 +500,7 @@ export class TransactionInitializeSessionUseCase {
       if (paymentIntentIdResult.isOk()) {
         const cancelResult = await stripePaymentIntentsApi.cancelPaymentIntent({
           id: paymentIntentIdResult.value,
+          stripeAccount: connectedAccount.value.stripeAccountId,
           // Best-effort rollback, not a Saleor-requested action - it has no idempotency key of its own
           idempotencyKey: undefined,
         });
@@ -494,6 +550,7 @@ export class TransactionInitializeSessionUseCase {
 
       const cancelResult = await stripePaymentIntentsApi.cancelPaymentIntent({
         id: stripePaymentIntentId,
+        stripeAccount: connectedAccount.value.stripeAccountId,
         // Best-effort rollback, not a Saleor-requested action - it has no idempotency key of its own
         idempotencyKey: undefined,
       });

@@ -13,6 +13,9 @@ export class StripeConfig {
   readonly publishableKey: StripePublishableKey;
   readonly webhookSecret: StripeWebhookSecret;
   readonly webhookId: string;
+  /** Separate v2 event destination used for thin account events. */
+  declare readonly thinWebhookId?: string;
+  declare readonly thinWebhookSecret?: StripeWebhookSecret;
   /** Attach a Stripe Customer to Payment Intents. Needs Customers - Write on the restricted key. */
   readonly customerCreationEnabled: boolean;
 
@@ -29,6 +32,8 @@ export class StripeConfig {
     publishableKey: StripePublishableKey;
     webhookSecret: StripeWebhookSecret;
     webhookId: string;
+    thinWebhookId?: string;
+    thinWebhookSecret?: StripeWebhookSecret;
     customerCreationEnabled: boolean;
   }) {
     this.name = props.name;
@@ -37,6 +42,12 @@ export class StripeConfig {
     this.publishableKey = props.publishableKey;
     this.webhookSecret = props.webhookSecret;
     this.webhookId = props.webhookId;
+    if (props.thinWebhookId) {
+      this.thinWebhookId = props.thinWebhookId;
+    }
+    if (props.thinWebhookSecret) {
+      this.thinWebhookSecret = props.thinWebhookSecret;
+    }
     this.customerCreationEnabled = props.customerCreationEnabled;
   }
 
@@ -49,6 +60,8 @@ export class StripeConfig {
     id: string;
     webhookSecret: StripeWebhookSecret;
     webhookId: string;
+    thinWebhookId?: string;
+    thinWebhookSecret?: StripeWebhookSecret;
     restrictedKey: StripeRestrictedKey;
     publishableKey: StripePublishableKey;
     customerCreationEnabled?: boolean;
@@ -87,6 +100,8 @@ export class StripeConfig {
         publishableKey: args.publishableKey,
         webhookSecret: args.webhookSecret,
         webhookId: args.webhookId,
+        thinWebhookId: args.thinWebhookId,
+        thinWebhookSecret: args.thinWebhookSecret,
         customerCreationEnabled: args.customerCreationEnabled ?? false,
       }),
     );

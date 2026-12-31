@@ -18,6 +18,11 @@ export const getMockedPaymentIntentAmountCapturableUpdatedEvent =
         object: {
           id: mockedStripePaymentIntentId,
           object: "payment_intent",
+          allowed_payment_method_types: null,
+          customer_account: null,
+          excluded_payment_method_types: null,
+          managed_payments: null,
+          payment_record: null,
           amount: 1000,
           amount_capturable: 1000,
           amount_details: {

@@ -74,10 +74,12 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-hook-form": "catalog:",
-    "stripe": "18.1.0",
+    "stripe": "23.4.0",
     "urql": "catalog:",
     "usehooks-ts": "catalog:",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@stripe/connect-js": "3.5.1",
+    "@stripe/react-connect-js": "3.5.2"
   },
   "devDependencies": {
     "@graphql-codegen/cli": "catalog:",

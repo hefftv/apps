@@ -80,6 +80,7 @@ describe("TransactionRefundRequestedUseCase", () => {
     expect(spy).toHaveBeenCalledWith({
       paymentIntentId: mockedStripePaymentIntentId,
       stripeMoney: expect.any(StripeMoney),
+      stripeAccount: "acct_test",
       idempotencyKey: mockedSaleorActionIdempotencyKey,
       metadata: {
         saleor_source_id: "mock-channel-1",
@@ -116,6 +117,7 @@ describe("TransactionRefundRequestedUseCase", () => {
     expect(spy).toHaveBeenCalledWith({
       paymentIntentId: mockedStripePaymentIntentId,
       stripeMoney: expect.any(StripeMoney),
+      stripeAccount: "acct_test",
       idempotencyKey: mockedSaleorActionIdempotencyKey,
       metadata: {
         saleor_source_id: "mock-channel-1",

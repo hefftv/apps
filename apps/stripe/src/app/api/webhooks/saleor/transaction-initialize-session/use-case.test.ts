@@ -20,6 +20,9 @@ import {
   BrokenAppResponse,
   MalformedRequestResponse,
 } from "@/app/api/webhooks/saleor/saleor-webhook-responses";
+import { BaseError } from "@/lib/errors";
+import { connectAccountRepo } from "@/modules/connect/repositories/dynamodb/connect-account-repo";
+import { StripeConnectAccountsApi } from "@/modules/connect/stripe-connect-accounts-api";
 import { StripeAPIError } from "@/modules/stripe/stripe-api-error";
 import { StripeMoney } from "@/modules/stripe/stripe-money";
 import {
@@ -115,6 +118,8 @@ describe("TransactionInitializeSessionUseCase", () => {
 
       expect(spy).toHaveBeenCalledWith({
         stripeMoney: expect.any(StripeMoney),
+        stripeAccount: "acct_test",
+        applicationFeeAmount: 1000,
         idempotencyKey: saleorEvent.idempotencyKey,
         intentParams: {
           automatic_payment_methods: {
@@ -633,7 +638,11 @@ describe("TransactionInitializeSessionUseCase", () => {
     });
 
     expect(result._unsafeUnwrapErr()).toBeInstanceOf(BrokenAppResponse);
-    expect(cancelSpy).toHaveBeenCalledWith({ id: "pi_orphaned" });
+    expect(cancelSpy).toHaveBeenCalledWith({
+      id: "pi_orphaned",
+      stripeAccount: "acct_test",
+      idempotencyKey: undefined,
+    });
   });
 
   it("Cancels Payment Intent when DynamoDB write fails", async () => {
@@ -678,7 +687,11 @@ describe("TransactionInitializeSessionUseCase", () => {
     });
 
     expect(result._unsafeUnwrapErr()).toBeInstanceOf(BrokenAppResponse);
-    expect(cancelSpy).toHaveBeenCalledWith({ id: "pi_orphaned" });
+    expect(cancelSpy).toHaveBeenCalledWith({
+      id: "pi_orphaned",
+      stripeAccount: "acct_test",
+      idempotencyKey: undefined,
+    });
   });
 
   it.each([
@@ -740,4 +753,102 @@ describe("TransactionInitializeSessionUseCase", () => {
       );
     },
   );
+
+  it("Fails transaction initialization without creating a PaymentIntent when channel has no connected account", async () => {
+    const saleorEvent = getMockedTransactionInitializeSessionEvent();
+    vi.mocked(connectAccountRepo.getByChannelId).mockResolvedValueOnce(ok(null));
+    const createSpy = vi.spyOn(mockedStripePaymentIntentsApi, "createPaymentIntent");
+    createSpy.mockClear();
+
+    const uc = new TransactionInitializeSessionUseCase({
+      appConfigRepo: mockedAppConfigRepo,
+      stripePaymentIntentsApiFactory,
+      transactionRecorder: new MockedTransactionRecorder(),
+      stripeCustomersApiFactory,
+      stripeCustomerResolver: new StripeCustomerResolver({
+        linkRepo: mockedStripeCustomerLinkRepo,
+      }),
+    });
+
+    const result = await uc.execute({
+      saleorApiUrl: mockedSaleorApiUrl,
+      appId: mockedSaleorAppId,
+      event: saleorEvent,
+      saleorSchemaVersion: mockedSaleorSchemaVersionSupportingPaymentMethodDetails,
+      problemReporter: mockStripeProblemReporter,
+    });
+
+    const payload = result._unsafeUnwrap();
+    expect(payload).toBeInstanceOf(TransactionInitializeSessionUseCaseResponses.Failure);
+    const failure = payload as InstanceType<typeof TransactionInitializeSessionUseCaseResponses.Failure>;
+    expect(failure.error.publicMessage).toContain("Connect this Saleor channel");
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it("Fails transaction initialization without creating a PaymentIntent when connected account is not active", async () => {
+    const saleorEvent = getMockedTransactionInitializeSessionEvent();
+    const getStatusSpy = vi
+      .spyOn(StripeConnectAccountsApi.prototype, "getAccountStatus")
+      .mockResolvedValueOnce(ok({ status: "restricted", outstandingRequirements: ["external_account"] }));
+    const createSpy = vi.spyOn(mockedStripePaymentIntentsApi, "createPaymentIntent");
+    createSpy.mockClear();
+
+    const uc = new TransactionInitializeSessionUseCase({
+      appConfigRepo: mockedAppConfigRepo,
+      stripePaymentIntentsApiFactory,
+      transactionRecorder: new MockedTransactionRecorder(),
+      stripeCustomersApiFactory,
+      stripeCustomerResolver: new StripeCustomerResolver({
+        linkRepo: mockedStripeCustomerLinkRepo,
+      }),
+    });
+
+    const result = await uc.execute({
+      saleorApiUrl: mockedSaleorApiUrl,
+      appId: mockedSaleorAppId,
+      event: saleorEvent,
+      saleorSchemaVersion: mockedSaleorSchemaVersionSupportingPaymentMethodDetails,
+      problemReporter: mockStripeProblemReporter,
+    });
+
+    const payload = result._unsafeUnwrap();
+    expect(payload).toBeInstanceOf(TransactionInitializeSessionUseCaseResponses.Failure);
+    const failure = payload as InstanceType<typeof TransactionInitializeSessionUseCaseResponses.Failure>;
+    expect(failure.error.publicMessage).toContain("Complete Stripe seller onboarding");
+    expect(getStatusSpy).toHaveBeenCalledWith("acct_test");
+    expect(createSpy).not.toHaveBeenCalled();
+    getStatusSpy.mockRestore();
+  });
+
+  it("Fails transaction initialization without creating a PaymentIntent when account status lookup fails", async () => {
+    const saleorEvent = getMockedTransactionInitializeSessionEvent();
+    const getStatusSpy = vi
+      .spyOn(StripeConnectAccountsApi.prototype, "getAccountStatus")
+      .mockResolvedValueOnce(err(new BaseError("Stripe account status unavailable")));
+    const createSpy = vi.spyOn(mockedStripePaymentIntentsApi, "createPaymentIntent");
+    createSpy.mockClear();
+
+    const uc = new TransactionInitializeSessionUseCase({
+      appConfigRepo: mockedAppConfigRepo,
+      stripePaymentIntentsApiFactory,
+      transactionRecorder: new MockedTransactionRecorder(),
+      stripeCustomersApiFactory,
+      stripeCustomerResolver: new StripeCustomerResolver({
+        linkRepo: mockedStripeCustomerLinkRepo,
+      }),
+    });
+
+    const result = await uc.execute({
+      saleorApiUrl: mockedSaleorApiUrl,
+      appId: mockedSaleorAppId,
+      event: saleorEvent,
+      saleorSchemaVersion: mockedSaleorSchemaVersionSupportingPaymentMethodDetails,
+      problemReporter: mockStripeProblemReporter,
+    });
+
+    const payload = result._unsafeUnwrap();
+    expect(payload).toBeInstanceOf(TransactionInitializeSessionUseCaseResponses.Failure);
+    expect(createSpy).not.toHaveBeenCalled();
+    getStatusSpy.mockRestore();
+  });
 });

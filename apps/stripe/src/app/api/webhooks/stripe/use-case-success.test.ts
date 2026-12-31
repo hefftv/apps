@@ -70,6 +70,7 @@ const mockApl = {
 
 const eventVerify = {
   verifyEvent: vi.fn(),
+  verifyEventNotification: vi.fn(),
 } satisfies IStripeEventVerify;
 
 const webhookParams = WebhookParams.createFromWebhookUrl(mockAdyenWebhookUrl)._unsafeUnwrap();

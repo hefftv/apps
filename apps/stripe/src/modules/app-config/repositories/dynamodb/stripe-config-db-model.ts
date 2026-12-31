@@ -27,6 +27,8 @@ const DynamoDbStripeConfigSchema = item({
   stripeRk: string(),
   stripeWhSecret: string(),
   stripeWhId: string(),
+  stripeThinWhId: string().optional(),
+  stripeThinWhSecret: string().optional(),
   /** Missing on configs saved before customer creation existed - reads as disabled. */
   customerCreationEnabled: boolean().optional(),
 });

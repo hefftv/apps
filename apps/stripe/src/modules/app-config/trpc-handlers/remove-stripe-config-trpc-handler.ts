@@ -100,6 +100,7 @@ export class RemoveStripeConfigTrpcHandler {
 
         const webhookRemovingResult = await this.webhookManager.removeWebhook({
           webhookId: configToRemove.webhookId,
+          ...(configToRemove.thinWebhookId && { thinWebhookId: configToRemove.thinWebhookId }),
           restrictedKey: configToRemove.restrictedKey,
         });
 

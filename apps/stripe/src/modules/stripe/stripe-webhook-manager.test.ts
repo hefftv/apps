@@ -18,6 +18,8 @@ describe("StripeWebhookManager", () => {
     vi.spyOn(stripeSdkMock.webhookEndpoints, "del");
     vi.spyOn(stripeSdkMock.webhookEndpoints, "retrieve");
     vi.spyOn(stripeSdkMock.webhookEndpoints, "update");
+    vi.spyOn(stripeSdkMock.v2.core.eventDestinations, "create");
+    vi.spyOn(stripeSdkMock.v2.core.eventDestinations, "del");
 
     vi.spyOn(StripeClient, "createFromRestrictedKey").mockImplementation(
       () => new StripeClient(stripeSdkMock),
@@ -217,6 +219,13 @@ describe("StripeWebhookManager", () => {
           id: "test-id",
         }) as unknown as Stripe.Response<Stripe.WebhookEndpoint>,
     );
+    vi.mocked(stripeSdkMock.v2.core.eventDestinations.create).mockImplementationOnce(
+      async () =>
+        ({
+          id: "ed_test",
+          webhook_endpoint: { signing_secret: "whsec_thin_test" },
+        }) as unknown as Stripe.Response<Stripe.V2.Core.EventDestination>,
+    );
 
     const result = await instance.createWebhook(
       {
@@ -235,6 +244,28 @@ describe("StripeWebhookManager", () => {
     expect(result._unsafeUnwrap()).toStrictEqual({
       id: "test-id",
       secret: mockStripeWebhookSecret,
+      thinId: "ed_test",
+      thinSecret: "whsec_thin_test",
+    });
+    expect(
+      vi.mocked(stripeSdkMock.v2.core.eventDestinations.create).mock.calls[0][0],
+    ).toStrictEqual({
+      name: "config name (thin account events)",
+      description: "Created by Saleor App Payment Stripe, config name: config name",
+      type: "webhook_endpoint",
+      event_payload: "thin",
+      events_from: ["@self", "@accounts"],
+      enabled_events: [
+        "v2.core.account.updated",
+        "v2.core.account[requirements].updated",
+        "v2.core.account[configuration.merchant].capability_status_updated",
+        "v2.core.account[configuration.customer].capability_status_updated",
+      ],
+      webhook_endpoint: {
+        url: "http://localhost:3000/api/webhooks/stripe?configurationId=81f323bd-91e2-4838-ab6e-5affd81ffc3b&saleorApiUrl=https%3A%2F%2Ffoo.bar.saleor.cloud%2Fgraphql%2F&appId=saleor-app-id",
+      },
+      include: ["webhook_endpoint.signing_secret"],
+      metadata: { saleorAppConfigurationId: mockedConfigurationId },
     });
 
     /**
@@ -243,7 +274,8 @@ describe("StripeWebhookManager", () => {
     expect(vi.mocked(stripeSdkMock.webhookEndpoints.create).mock.calls[0][0])
       .toMatchInlineSnapshot(`
         {
-          "api_version": "2025-04-30.basil",
+          "api_version": "2026-12-16.endive",
+          "connect": true,
           "description": "Created by Saleor App Payment Stripe, config name: config name",
           "enabled_events": [
             "payment_intent.amount_capturable_updated",
@@ -253,6 +285,9 @@ describe("StripeWebhookManager", () => {
             "payment_intent.succeeded",
             "payment_intent.canceled",
             "charge.refund.updated",
+            "charge.refunded",
+            "charge.dispute.created",
+            "payout.failed",
           ],
           "metadata": {
             "saleorAppConfigurationId": "81f323bd-91e2-4838-ab6e-5affd81ffc3b",

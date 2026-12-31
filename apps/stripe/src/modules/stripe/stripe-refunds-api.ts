@@ -24,6 +24,7 @@ export class StripeRefundsApi implements IStripeRefundsApi {
     paymentIntentId: StripePaymentIntentId;
     stripeMoney: StripeMoney;
     idempotencyKey: string | undefined;
+    stripeAccount?: string;
     metadata?: Stripe.MetadataParam;
   }): Promise<Result<Stripe.Refund, unknown>> {
     return ResultAsync.fromPromise(
@@ -31,10 +32,12 @@ export class StripeRefundsApi implements IStripeRefundsApi {
         {
           payment_intent: args.paymentIntentId,
           amount: args.stripeMoney.amount,
+          refund_application_fee: true,
           metadata: args.metadata,
         },
         {
           idempotencyKey: args.idempotencyKey,
+          ...(args.stripeAccount && { stripeAccount: args.stripeAccount }),
         },
       ),
       (error) => error,

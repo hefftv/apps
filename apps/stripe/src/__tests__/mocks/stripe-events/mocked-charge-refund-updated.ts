@@ -29,6 +29,10 @@ export const getMockedChargeRefundUpdatedEvent = (
       object: {
         currency: "usd",
         object: "refund",
+        application: null,
+        customer: null,
+        customer_account: null,
+        payment_method: null,
         amount: 1000,
         id: mockedStripeRefundId,
         created: date,

@@ -3,6 +3,7 @@ import type Stripe from "stripe";
 export const mockedStripeCardPaymentMethod: Stripe.PaymentMethod = {
   id: "pm_1234567890",
   object: "payment_method",
+  customer_account: null,
   billing_details: {
     address: {
       city: null,
@@ -52,6 +53,7 @@ export const mockedStripeCardPaymentMethod: Stripe.PaymentMethod = {
 export const mockedStripeOtherPaymentMethod: Stripe.PaymentMethod = {
   id: "pm_other_1234567890",
   object: "payment_method",
+  customer_account: null,
   billing_details: {
     address: {
       city: null,

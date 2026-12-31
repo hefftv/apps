@@ -84,6 +84,7 @@ describe("TransactionCancelationRequestedUseCase", () => {
     expect(spy).toHaveBeenCalledWith({
       id: mockedStripePaymentIntentId,
       idempotencyKey: mockedSaleorActionIdempotencyKey,
+      stripeAccount: "acct_test",
     });
   });
 
@@ -112,6 +113,7 @@ describe("TransactionCancelationRequestedUseCase", () => {
     expect(spy).toHaveBeenCalledWith({
       id: mockedStripePaymentIntentId,
       idempotencyKey: mockedSaleorActionIdempotencyKey,
+      stripeAccount: "acct_test",
     });
   });
 

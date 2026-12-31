@@ -38,8 +38,16 @@ export const createRemoveInstallationStripeWebhooks =
       throw rootConfig.error;
     }
 
-    for (const { webhookId, restrictedKey } of rootConfig.value.getAllConfigsAsList()) {
-      const removed = await webhookManager.removeWebhook({ webhookId, restrictedKey });
+    for (const {
+      webhookId,
+      thinWebhookId,
+      restrictedKey,
+    } of rootConfig.value.getAllConfigsAsList()) {
+      const removed = await webhookManager.removeWebhook({
+        webhookId,
+        ...(thinWebhookId && { thinWebhookId }),
+        restrictedKey,
+      });
 
       if (removed.isErr() && !isPermanentStripeError(removed.error)) {
         throw removed.error;

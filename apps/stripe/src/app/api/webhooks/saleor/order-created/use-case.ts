@@ -4,6 +4,7 @@ import { type OrderCreatedEventFragment } from "@/generated/graphql";
 import { BaseError } from "@/lib/errors";
 import { createLogger } from "@/lib/logger";
 import { type AppConfigRepo } from "@/modules/app-config/repositories/app-config-repo";
+import { connectAccountRepo } from "@/modules/connect/repositories/dynamodb/connect-account-repo";
 import { type SaleorApiUrl } from "@/modules/saleor/saleor-api-url";
 import {
   getSaleorOrderStripeDescription,
@@ -88,6 +89,27 @@ export class OrderCreatedUseCase {
       return ok({ updatedPaymentIntentIds: [] });
     }
 
+    const connectedAccount = await connectAccountRepo.getByChannelId(
+      { saleorApiUrl, appId },
+      order.channel.id,
+    );
+
+    if (connectedAccount.isErr()) {
+      return err(
+        new OrderCreatedUseCaseError.ConfigFetchError("Failed to get connected account", {
+          cause: connectedAccount.error,
+        }),
+      );
+    }
+
+    if (!connectedAccount.value) {
+      this.logger.warn("Connected account not found, skipping payment intents update", {
+        channelId: order.channel.id,
+      });
+
+      return ok({ updatedPaymentIntentIds: [] });
+    }
+
     const stripePaymentIntentsApi = this.stripePaymentIntentsApiFactory.create({
       key: configResult.value.restrictedKey,
     });
@@ -100,6 +122,7 @@ export class OrderCreatedUseCase {
         id,
         metadata,
         description,
+        stripeAccount: connectedAccount.value.stripeAccountId,
       });
 
       if (updateResult.isErr()) {

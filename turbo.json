@@ -59,7 +59,8 @@
         "NEXT_PUBLIC_INITIAL_CHANNEL_SLUG",
         "REQUEST_SECRET",
         "S3_BUCKET_NAME",
-        "SECRET_KEY"
+        "SECRET_KEY",
+        "PLATFORM_FEE_BASIS_POINTS"
       ]
     },
     "check-types": {

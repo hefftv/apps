@@ -22,13 +22,11 @@ export interface IStripeRefundsApi {
     paymentIntentId: StripePaymentIntentId;
     stripeMoney: StripeMoney;
     idempotencyKey: string | undefined;
+    stripeAccount?: string;
     metadata?: AllowedStripeObjectMetadata;
   }): Promise<Result<Stripe.Refund, unknown>>;
 }
 
-/**
- * Fixed metadata keys that are allowed on Stripe objects - intent and refund.
- */
 export type AllowedStripeObjectMetadata = {
   saleor_transaction_id?: SaleorTransationId;
   saleor_source_id?: string;
@@ -53,6 +51,8 @@ export interface CreatePaymentIntentArgs {
     | "customer"
     | "shipping"
   >;
+  stripeAccount?: string;
+  applicationFeeAmount?: number;
   idempotencyKey: string;
   metadata?: AllowedStripeObjectMetadata;
 }
@@ -63,20 +63,24 @@ export interface IStripePaymentIntentsApi {
   ): Promise<Result<Stripe.PaymentIntent, unknown>>;
   getPaymentIntent(args: {
     id: StripePaymentIntentId;
+    stripeAccount?: string;
   }): Promise<Result<Stripe.PaymentIntent, unknown>>;
   capturePaymentIntent(args: {
     id: StripePaymentIntentId;
     idempotencyKey: string | undefined;
     metadata?: AllowedStripeObjectMetadata;
+    stripeAccount?: string;
   }): Promise<Result<Stripe.PaymentIntent, unknown>>;
   cancelPaymentIntent(args: {
     id: StripePaymentIntentId;
     idempotencyKey: string | undefined;
+    stripeAccount?: string;
   }): Promise<Result<Stripe.PaymentIntent, unknown>>;
   updatePaymentIntent(args: {
     id: StripePaymentIntentId;
     metadata: AllowedStripeObjectMetadata;
     description?: string;
+    stripeAccount?: string;
   }): Promise<Result<Stripe.PaymentIntent, unknown>>;
 }
 
@@ -84,9 +88,6 @@ export interface IStripeCustomersApiFactory {
   create(args: { key: StripeRestrictedKey }): IStripeCustomersApi;
 }
 
-/**
- * Fixed metadata keys allowed on Customers. IDs only - Stripe asks not to put PII in metadata.
- */
 export type AllowedStripeCustomerMetadata = {
   saleor_api_url: string;
   saleor_user_id: string;
@@ -113,6 +114,15 @@ export interface IStripeEventVerify {
     signatureHeader: string;
     webhookSecret: StripeWebhookSecret;
   }): Result<Stripe.Event, InstanceType<typeof StripeEventParsingError>>;
+  verifyEventNotification({
+    signatureHeader,
+    webhookSecret,
+    rawBody,
+  }: {
+    rawBody: string;
+    signatureHeader: string;
+    webhookSecret: StripeWebhookSecret;
+  }): Result<Stripe.V2.Core.EventNotification, InstanceType<typeof StripeEventParsingError>>;
 }
 
 export const StripeEventParsingError = BaseError.subclass("StripeEventParsingError", {

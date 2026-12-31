@@ -97,6 +97,7 @@ mergeGitBranchLockfilesBranchPattern:
 minimumReleaseAge: 30240
 
 minimumReleaseAgeExclude:
+  - stripe@23.4.0
   - '@saleor/app-sdk'
   - '@saleor/configurator'
   - '@saleor/macaw-ui'

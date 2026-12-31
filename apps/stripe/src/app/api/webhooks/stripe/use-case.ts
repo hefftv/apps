@@ -11,6 +11,8 @@ import { createLogger } from "@/lib/logger";
 import { loggerContext } from "@/lib/logger-context";
 import { type AppConfigRepo } from "@/modules/app-config/repositories/app-config-repo";
 import { type StripeProblemReporter } from "@/modules/app-problems";
+import { connectAccountRepo } from "@/modules/connect/repositories/dynamodb/connect-account-repo";
+import { StripeConnectAccountsApi } from "@/modules/connect/stripe-connect-accounts-api";
 import { type SaleorApiUrl } from "@/modules/saleor/saleor-api-url";
 import {
   type ITransactionEventReporter,
@@ -111,6 +113,126 @@ export class StripeWebhookUseCase {
     return ok(null);
   }
 
+  private async processThinAccountEvent(
+    notification: Stripe.V2.Core.EventNotification,
+    restrictedKey: StripeRestrictedKey,
+    access: { saleorApiUrl: SaleorApiUrl; appId: string },
+  ): Promise<Result<null, InstanceType<typeof BaseError>>> {
+    if (!notification.type.startsWith("v2.core.account")) {
+      this.logger.debug("Ignoring unhandled thin event", { type: notification.type });
+
+      return ok(null);
+    }
+
+    const accountId = (notification as { related_object?: { id?: string } | null }).related_object
+      ?.id;
+
+    if (!accountId) {
+      return err(new BaseError("Thin account event is missing its related account ID"));
+    }
+
+    const account = await connectAccountRepo.getByStripeAccountId(access, accountId);
+
+    if (account.isErr()) {
+      return err(account.error);
+    }
+
+    if (!account.value) {
+      this.logger.info("Ignoring thin account event for an unknown connected account", {
+        accountId,
+        eventId: notification.id,
+      });
+
+      return ok(null);
+    }
+
+    if (account.value.lastEventId === notification.id) {
+      this.logger.info("Thin account event already processed", { eventId: notification.id });
+
+      return ok(null);
+    }
+
+    const status = await new StripeConnectAccountsApi(restrictedKey).getAccountStatus(accountId);
+
+    if (status.isErr()) {
+      return err(status.error);
+    }
+
+    const saved = await connectAccountRepo.save(access, {
+      ...account.value,
+      cardPaymentsStatus: status.value.status,
+      outstandingRequirements: status.value.outstandingRequirements,
+      lastEventId: notification.id,
+      lastEventType: notification.type,
+    });
+
+    return saved.isErr() ? err(saved.error) : ok(null);
+  }
+
+  private async processConnectAuxiliaryEvent(
+    event: Stripe.Event,
+    access: { saleorApiUrl: SaleorApiUrl; appId: string },
+  ): Promise<Result<null, InstanceType<typeof BaseError>>> {
+    const stripeAccount = event.account;
+
+    if (!stripeAccount) {
+      this.logger.info("Ignoring Connect lifecycle event without a connected account", {
+        eventId: event.id,
+        type: event.type,
+      });
+
+      return ok(null);
+    }
+
+    const account = await connectAccountRepo.getByStripeAccountId(access, stripeAccount);
+
+    if (account.isErr()) {
+      return err(account.error);
+    }
+
+    if (!account.value) {
+      this.logger.info("Ignoring Connect lifecycle event for an unknown connected account", {
+        accountId: stripeAccount,
+        eventId: event.id,
+      });
+
+      return ok(null);
+    }
+
+    if (account.value.lastEventId === event.id) {
+      this.logger.info("Connect lifecycle event already processed", { eventId: event.id });
+
+      return ok(null);
+    }
+
+    const object = event.data.object as Stripe.Charge | Stripe.Dispute | Stripe.Payout;
+
+    this.logger.info("Handled Connect lifecycle event", {
+      accountId: stripeAccount,
+      eventId: event.id,
+      type: event.type,
+      objectId: object.id,
+      amount: object.amount,
+      currency: object.currency,
+      status: "status" in object ? object.status : undefined,
+      chargeId:
+        "charge" in object
+          ? typeof object.charge === "string"
+            ? object.charge
+            : object.charge?.id
+          : undefined,
+      failureMessage: "failure_message" in object ? object.failure_message : undefined,
+    });
+
+    const saved = await connectAccountRepo.save(access, {
+      ...account.value,
+      lastEventId: event.id,
+      lastEventType: event.type,
+    });
+
+    return saved.isErr() ? err(saved.error) : ok(null);
+  }
+
   private async processEvent({
     event,
     saleorApiUrl,
@@ -165,6 +287,7 @@ export class StripeWebhookUseCase {
           appId,
           saleorApiUrl,
           stripePaymentIntentsApi,
+          stripeAccount: event.account,
         });
       }
 
@@ -358,6 +481,47 @@ export class StripeWebhookUseCase {
     const stripeClient = StripeClient.createFromRestrictedKey(config.value.restrictedKey);
     const eventVerifier = this.webhookEventVerifyFactory(stripeClient);
 
+    const reportSignatureFailure = (configName: string) => {
+      after(() =>
+        problemReporter.reportWebhookSecretMismatch(webhookParams.configurationId, configName),
+      );
+    };
+
+    const payloadObject = (() => {
+      try {
+        return (JSON.parse(rawBody) as { object?: unknown }).object;
+      } catch {
+        return undefined;
+      }
+    })();
+
+    if (payloadObject === "v2.core.event") {
+      const notification = eventVerifier.verifyEventNotification({
+        rawBody,
+        webhookSecret: config.value.thinWebhookSecret ?? config.value.webhookSecret,
+        signatureHeader,
+      });
+
+      if (notification.isErr()) {
+        this.logger.error("Failed to verify thin event", { error: notification.error });
+        reportSignatureFailure(config.value.name);
+
+        return err(new StripeWebhookMalformedRequestResponse());
+      }
+
+      this.logger.debug(`Resolved thin event type: ${notification.value.type}`);
+
+      const result = await this.processThinAccountEvent(
+        notification.value,
+        config.value.restrictedKey,
+        { saleorApiUrl: webhookParams.saleorApiUrl, appId: authData.appId },
+      );
+
+      return result.isErr()
+        ? err(new StripeWebhookSeverErrorResponse())
+        : ok(new StripeWebhookSuccessResponse());
+    }
+
     const event = eventVerifier.verifyEvent({
       rawBody,
       webhookSecret: config.value.webhookSecret,
@@ -370,17 +534,23 @@ export class StripeWebhookUseCase {
       this.logger.error("Failed to verify event", {
         error: event.error,
       });
-
-      const configName = config.value.name;
-
-      after(() =>
-        problemReporter.reportWebhookSecretMismatch(webhookParams.configurationId, configName),
-      );
+      reportSignatureFailure(config.value.name);
 
       return err(new StripeWebhookMalformedRequestResponse());
     }
 
     this.logger.debug(`Resolved event type: ${event.value.type}`);
+
+    if (["charge.dispute.created", "charge.refunded", "payout.failed"].includes(event.value.type)) {
+      const result = await this.processConnectAuxiliaryEvent(event.value, {
+        saleorApiUrl: webhookParams.saleorApiUrl,
+        appId: authData.appId,
+      });
+
+      return result.isErr()
+        ? err(new StripeWebhookSeverErrorResponse())
+        : ok(new StripeWebhookSuccessResponse());
+    }
 
     const processingResult = await this.processEvent({
       event: event.value,

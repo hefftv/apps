@@ -14,6 +14,7 @@ import { createLogger } from "@/lib/logger";
 import { loggerContext } from "@/lib/logger-context";
 import { type AppConfigRepo } from "@/modules/app-config/repositories/app-config-repo";
 import { type StripeProblemReporter } from "@/modules/app-problems";
+import { connectAccountRepo } from "@/modules/connect/repositories/dynamodb/connect-account-repo";
 import { type SaleorApiUrl } from "@/modules/saleor/saleor-api-url";
 import { SaleorMoney } from "@/modules/saleor/saleor-money";
 import { createSaleorTransactionId } from "@/modules/saleor/saleor-transaction-id";
@@ -103,6 +104,19 @@ export class TransactionRefundRequestedUseCase {
     });
 
     const restrictedKey = stripeConfigForThisChannel.value.restrictedKey;
+    const connectedAccount = await connectAccountRepo.getByChannelId(
+      { saleorApiUrl, appId },
+      channelId,
+    );
+
+    if (connectedAccount.isErr() || !connectedAccount.value) {
+      return err(
+        new AppIsNotConfiguredResponse(
+          appContextContainer.getContextValue(),
+          new BaseError("Connected account not found for this channel"),
+        ),
+      );
+    }
 
     const stripeRefundsApi = this.stripeRefundsApiFactory.create({
       key: restrictedKey,
@@ -135,6 +149,7 @@ export class TransactionRefundRequestedUseCase {
 
     const createRefundResult = await stripeRefundsApi.createRefund({
       paymentIntentId: stripePaymentIntentId,
+      stripeAccount: connectedAccount.value.stripeAccountId,
       stripeMoney: stripeMoneyResult.value,
       idempotencyKey: getIdempotencyKeyFromRequestedEventPayload(event),
       metadata: {

@@ -195,6 +195,12 @@ export class DynamodbAppConfigRepo implements AppConfigRepo {
       webhookSecret: createStripeWebhookSecret(
         this.encryptor.decrypt(parsed.stripeWhSecret),
       )._unsafeUnwrap(), // make it throwable
+      thinWebhookId: parsed.stripeThinWhId,
+      thinWebhookSecret: parsed.stripeThinWhSecret
+        ? createStripeWebhookSecret(
+            this.encryptor.decrypt(parsed.stripeThinWhSecret),
+          )._unsafeUnwrap()
+        : undefined,
       customerCreationEnabled: parsed.customerCreationEnabled ?? false,
     });
 
@@ -294,6 +300,10 @@ export class DynamodbAppConfigRepo implements AppConfigRepo {
         stripeRk: this.encryptor.encrypt(config.restrictedKey),
         stripeWhId: config.webhookId,
         stripeWhSecret: this.encryptor.encrypt(config.webhookSecret),
+        ...(config.thinWebhookId && { stripeThinWhId: config.thinWebhookId }),
+        ...(config.thinWebhookSecret && {
+          stripeThinWhSecret: this.encryptor.encrypt(config.thinWebhookSecret),
+        }),
         PK: DynamoDbStripeConfig.accessPattern.getPK({ saleorApiUrl, appId }),
         SK: DynamoDbStripeConfig.accessPattern.getSKforSpecificItem({ configId: config.id }),
         configName: config.name,

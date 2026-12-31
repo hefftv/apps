@@ -6,12 +6,14 @@ import { Result } from "neverthrow";
 import { type NextRequest } from "next/server";
 
 import { appContextContainer } from "@/lib/app-context";
+import { env } from "@/lib/env";
 import { BaseError } from "@/lib/errors";
 import { createInstrumentedGraphqlClient } from "@/lib/graphql-client";
 import { createLogger } from "@/lib/logger";
 import { loggerContext, withLoggerContext } from "@/lib/logger-context";
 import { setObservabilitySaleorApiUrl } from "@/lib/observability-saleor-api-url";
 import { saleorApp } from "@/lib/saleor-app";
+import { isSaleorApiUrlAllowed } from "@/modules/saleor/saleor-api-url-allowlist";
 import { appConfigRepoImpl } from "@/modules/app-config/repositories/app-config-repo-impl";
 import { createStripeProblemReporter } from "@/modules/app-problems";
 import { TransactionEventReporter } from "@/modules/saleor/transaction-event-reporter";
@@ -66,6 +68,14 @@ const StripeWebhookHandler = async (request: NextRequest): Promise<Response> => 
   }
 
   const [stripeSignatureHeader, webhookParams] = requiredUrlAttributes.value;
+
+  if (!isSaleorApiUrlAllowed(webhookParams.saleorApiUrl, env.ALLOWED_DOMAIN_PATTERN)) {
+    logger.warn("Received Stripe webhook for disallowed Saleor API URL", {
+      saleorApiUrl: webhookParams.saleorApiUrl,
+    });
+
+    return new StripeWebhookMalformedRequestResponse().getResponse();
+  }
 
   /**
    * todo:

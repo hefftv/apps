@@ -10,7 +10,10 @@ import { type SaleorApiUrl } from "@/modules/saleor/saleor-api-url";
 import { StripeClient } from "@/modules/stripe/stripe-client";
 import { type StripeRestrictedKey } from "@/modules/stripe/stripe-restricted-key";
 import { StripeWebhookUrlBuilder } from "@/modules/stripe/stripe-webhook-url-builder";
-import { supportedStripeEvents } from "@/modules/stripe/supported-stripe-events";
+import {
+  supportedStripeEvents,
+  supportedThinAccountEvents,
+} from "@/modules/stripe/supported-stripe-events";
 
 import { STRIPE_API_VERSION } from "./stripe-api-version";
 
@@ -150,9 +153,11 @@ export class StripeWebhookManager {
 
   async removeWebhook({
     webhookId,
+    thinWebhookId,
     restrictedKey,
   }: {
     webhookId: string;
+    thinWebhookId?: string;
     restrictedKey: StripeRestrictedKey;
   }) {
     try {
@@ -160,7 +165,14 @@ export class StripeWebhookManager {
 
       await client.nativeClient.webhookEndpoints.del(webhookId);
 
-      this.logger.info("Successfully removed Stripe webhook", { id: webhookId });
+      if (thinWebhookId) {
+        await client.nativeClient.v2.core.eventDestinations.del(thinWebhookId);
+      }
+
+      this.logger.info("Successfully removed Stripe webhook", {
+        id: webhookId,
+        thinWebhookId,
+      });
 
       return ok(null);
     } catch (e) {
@@ -180,6 +192,8 @@ export class StripeWebhookManager {
       {
         secret: string;
         id: string;
+        thinSecret?: string;
+        thinId?: string;
       },
       InstanceType<
         | typeof StripeWebhookManagerErrors.CantCreateWebhookUrlError
@@ -217,7 +231,8 @@ export class StripeWebhookManager {
       const result = await client.nativeClient.webhookEndpoints.create({
         url: webhookUrl.value.toString(),
         description: buildWebhookDescription(config.name),
-        enabled_events: supportedStripeEvents,
+        connect: true,
+        enabled_events: supportedStripeEvents as Stripe.WebhookEndpointCreateParams.EnabledEvent[],
         metadata: {
           saleorAppConfigurationId: config.configurationId,
         },
@@ -239,7 +254,45 @@ export class StripeWebhookManager {
         );
       }
 
-      return ok({ secret, id });
+      let thinDestination;
+
+      try {
+        thinDestination = await client.nativeClient.v2.core.eventDestinations.create({
+          name: `${config.name} (thin account events)`,
+          description: buildWebhookDescription(config.name),
+          type: "webhook_endpoint",
+          event_payload: "thin",
+          events_from: ["@self", "@accounts"],
+          enabled_events: supportedThinAccountEvents,
+          webhook_endpoint: { url: webhookUrl.value.toString() },
+          include: ["webhook_endpoint.signing_secret"],
+          metadata: {
+            saleorAppConfigurationId: config.configurationId,
+          },
+        });
+      } catch (e) {
+        // Do not leave a snapshot endpoint behind if the thin destination could not be created.
+        await client.nativeClient.webhookEndpoints.del(id).catch(() => undefined);
+        throw e;
+      }
+
+      const thinSecret = thinDestination.webhook_endpoint?.signing_secret;
+
+      if (!thinSecret) {
+        await client.nativeClient.webhookEndpoints.del(id).catch(() => undefined);
+        await client.nativeClient.v2.core.eventDestinations
+          .del(thinDestination.id)
+          .catch(() => undefined);
+        throw new InvalidDataError(
+          "Stripe did not return signing secret from thin event destination. This should not happen",
+        );
+      }
+
+      this.logger.info("Successfully created Stripe thin event destination", {
+        id: thinDestination.id,
+      });
+
+      return ok({ secret, id, thinSecret, thinId: thinDestination.id });
     } catch (e) {
       this.logger.warn("Error creating webhook", { error: e });
 

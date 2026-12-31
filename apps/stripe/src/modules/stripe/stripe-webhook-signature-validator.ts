@@ -7,9 +7,9 @@ import { type StripeWebhookSecret } from "@/modules/stripe/stripe-webhook-secret
 import { type IStripeEventVerify, StripeEventParsingError } from "./types";
 
 export class StripeWebhookSignatureValidator implements IStripeEventVerify {
-  private stripeSdkClient: Pick<Stripe, "webhooks">;
+  private stripeSdkClient: Pick<Stripe, "webhooks" | "parseEventNotification">;
 
-  private constructor(stripeApiWrapper: Pick<Stripe, "webhooks">) {
+  private constructor(stripeApiWrapper: Pick<Stripe, "webhooks" | "parseEventNotification">) {
     this.stripeSdkClient = stripeApiWrapper;
   }
 
@@ -33,6 +33,24 @@ export class StripeWebhookSignatureValidator implements IStripeEventVerify {
       this.stripeSdkClient.webhooks.constructEvent.bind(this.stripeSdkClient.webhooks),
       (err) =>
         new StripeEventParsingError("Failed to validate Stripe Event", {
+          cause: err,
+        }),
+    )(rawBody, signatureHeader, webhookSecret);
+  };
+
+  verifyEventNotification = ({
+    signatureHeader,
+    webhookSecret,
+    rawBody,
+  }: {
+    rawBody: string | Buffer;
+    signatureHeader: string;
+    webhookSecret: StripeWebhookSecret;
+  }) => {
+    return fromThrowable(
+      this.stripeSdkClient.parseEventNotification.bind(this.stripeSdkClient),
+      (err) =>
+        new StripeEventParsingError("Failed to validate Stripe thin event", {
           cause: err,
         }),
     )(rawBody, signatureHeader, webhookSecret);

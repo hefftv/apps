@@ -16,12 +16,14 @@ if (typeof window !== "undefined") {
 
 /* eslint-disable import/first */
 import { appConfigRouter } from "@/modules/app-config/trpc-handlers/app-config-router";
+import { connectRouter } from "@/modules/connect/trpc-handlers/connect-router";
 import { orderSyncRouter } from "@/modules/order-sync/order-sync-router";
 
 import { router } from "./trpc-server";
 
 export const trpcRouter = router({
   appConfig: appConfigRouter,
+  connect: connectRouter,
   orderSync: orderSyncRouter,
 });
 

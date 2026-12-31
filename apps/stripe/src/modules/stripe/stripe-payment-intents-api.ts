@@ -38,9 +38,13 @@ export class StripePaymentIntentsApi implements IStripePaymentIntentsApi {
           amount: args.stripeMoney.amount,
           currency: args.stripeMoney.currency,
           ...(args.metadata && { metadata: args.metadata }),
+          ...(args.applicationFeeAmount !== undefined && {
+            application_fee_amount: args.applicationFeeAmount,
+          }),
         },
         {
           idempotencyKey: args.idempotencyKey,
+          ...(args.stripeAccount ? { stripeAccount: args.stripeAccount } : undefined),
         },
       ),
       (error) => error,
@@ -49,17 +53,21 @@ export class StripePaymentIntentsApi implements IStripePaymentIntentsApi {
 
   async getPaymentIntent(args: {
     id: StripePaymentIntentId;
+    stripeAccount?: string;
   }): Promise<Result<Stripe.PaymentIntent, unknown>> {
     return ResultAsync.fromPromise(
-      this.stripeApiWrapper.paymentIntents.retrieve(args.id, {
-        expand: ["payment_method"],
-      }),
+      this.stripeApiWrapper.paymentIntents.retrieve(
+        args.id,
+        { expand: ["payment_method"] },
+        args.stripeAccount ? { stripeAccount: args.stripeAccount } : undefined,
+      ),
       (error) => error,
     );
   }
 
   async capturePaymentIntent(args: {
     id: StripePaymentIntentId;
+    stripeAccount?: string;
     idempotencyKey: string | undefined;
     metadata?: AllowedStripeObjectMetadata;
   }): Promise<Result<Stripe.PaymentIntent, unknown>> {
@@ -69,6 +77,7 @@ export class StripePaymentIntentsApi implements IStripePaymentIntentsApi {
         args.metadata && { metadata: args.metadata },
         {
           idempotencyKey: args.idempotencyKey,
+          ...(args.stripeAccount ? { stripeAccount: args.stripeAccount } : undefined),
         },
       ),
       (error) => error,
@@ -77,11 +86,13 @@ export class StripePaymentIntentsApi implements IStripePaymentIntentsApi {
 
   async cancelPaymentIntent(args: {
     id: StripePaymentIntentId;
+    stripeAccount?: string;
     idempotencyKey: string | undefined;
   }): Promise<Result<Stripe.PaymentIntent, unknown>> {
     return ResultAsync.fromPromise(
       this.stripeApiWrapper.paymentIntents.cancel(args.id, undefined, {
         idempotencyKey: args.idempotencyKey,
+        ...(args.stripeAccount ? { stripeAccount: args.stripeAccount } : undefined),
       }),
       (error) => error,
     );
@@ -91,12 +102,17 @@ export class StripePaymentIntentsApi implements IStripePaymentIntentsApi {
     id: StripePaymentIntentId;
     metadata: AllowedStripeObjectMetadata;
     description?: string;
+    stripeAccount?: string;
   }): Promise<Result<Stripe.PaymentIntent, unknown>> {
     return ResultAsync.fromPromise(
-      this.stripeApiWrapper.paymentIntents.update(args.id, {
-        metadata: args.metadata,
-        ...(args.description && { description: args.description }),
-      }),
+      this.stripeApiWrapper.paymentIntents.update(
+        args.id,
+        {
+          metadata: args.metadata,
+          ...(args.description && { description: args.description }),
+        },
+        args.stripeAccount ? { stripeAccount: args.stripeAccount } : undefined,
+      ),
       (error) => error,
     );
   }

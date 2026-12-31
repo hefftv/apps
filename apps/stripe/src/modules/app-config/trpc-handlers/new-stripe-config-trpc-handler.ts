@@ -131,14 +131,35 @@ export class NewStripeConfigTrpcHandler {
         });
       }
 
-      const { secret: rawStripeWebhookSecret, id: stripeWebhookId } = webhookCreationResult.value;
+      const {
+        secret: rawStripeWebhookSecret,
+        id: stripeWebhookId,
+        thinSecret: rawStripeThinWebhookSecret,
+        thinId: stripeThinWebhookId,
+      } = webhookCreationResult.value;
 
       const stripeWebhookSecretVo = createStripeWebhookSecret(rawStripeWebhookSecret);
+      const stripeThinWebhookSecretVo = rawStripeThinWebhookSecret
+        ? createStripeWebhookSecret(rawStripeThinWebhookSecret)
+        : undefined;
 
       if (stripeWebhookSecretVo.isErr()) {
         captureException(
           new BaseError("Secret from Stripe doesnt match expected format", {
             cause: stripeWebhookSecretVo.error,
+          }),
+        );
+
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to create Stripe webhook. Secret is invalid. Please contact support.",
+        });
+      }
+
+      if (stripeThinWebhookSecretVo?.isErr()) {
+        captureException(
+          new BaseError("Thin webhook secret from Stripe doesnt match expected format", {
+            cause: stripeThinWebhookSecretVo.error,
           }),
         );
 
@@ -155,6 +176,10 @@ export class NewStripeConfigTrpcHandler {
         id: configId,
         webhookSecret: stripeWebhookSecretVo.value,
         webhookId: stripeWebhookId,
+        thinWebhookSecret: stripeThinWebhookSecretVo?.isOk()
+          ? stripeThinWebhookSecretVo.value
+          : undefined,
+        thinWebhookId: stripeThinWebhookId,
         customerCreationEnabled: input.customerCreationEnabled,
       });
 
