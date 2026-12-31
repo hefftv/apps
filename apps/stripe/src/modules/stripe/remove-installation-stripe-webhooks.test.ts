@@ -17,6 +17,7 @@ const secondConfig = StripeConfig.create({
   ...mockedStripeConfig,
   id: "second",
   webhookId: "wh_second",
+  thinWebhookId: "ed_second",
 })._unsafeUnwrap();
 
 const removeWith = (removeWebhook: ReturnType<typeof vi.fn>) => {
@@ -50,8 +51,20 @@ describe("createRemoveInstallationStripeWebhooks", () => {
       appId: mockedSaleorAppId,
     });
     expect(removeWebhook.mock.calls).toStrictEqual([
-      [{ webhookId: "wh_123456789", restrictedKey: mockedStripeConfig.restrictedKey }],
-      [{ webhookId: "wh_second", restrictedKey: mockedStripeConfig.restrictedKey }],
+      [
+        {
+          webhookId: "wh_123456789",
+          thinWebhookId: "ed_123456789",
+          restrictedKey: mockedStripeConfig.restrictedKey,
+        },
+      ],
+      [
+        {
+          webhookId: "wh_second",
+          thinWebhookId: "ed_second",
+          restrictedKey: mockedStripeConfig.restrictedKey,
+        },
+      ],
     ]);
   });
 

@@ -53,12 +53,25 @@ const CantUpdateWebhookError = BaseError.subclass("CantUpdateWebhookError", {
   },
 });
 
+const CantFetchEventDestinationError = BaseError.subclass("CantFetchEventDestinationError", {
+  props: {
+    _internalName: "StripeWebhookManagerErrors.CantFetchEventDestinationError" as const,
+  },
+});
+
 export const StripeWebhookManagerErrors = {
   CantCreateWebhookUrlError,
   CantCreateWebhookError,
   CantRemoveWebhookError,
   CantFetchWebhookError,
   CantUpdateWebhookError,
+  CantFetchEventDestinationError,
+};
+
+export type ThinEventDestinationConfig = {
+  name: string;
+  restrictedKey: StripeRestrictedKey;
+  configurationId: string;
 };
 
 const buildWebhookDescription = (configName: string) =>
@@ -125,6 +138,151 @@ export class StripeWebhookManager {
 
       return err(new CantFetchWebhookError("Error retrieving webhook", { cause: e }));
     }
+  }
+
+  /**
+   * Same contract as isWebhookReachableWithKey, for the v2 thin-event destination created alongside
+   * the v1 webhook. A key rotation must not silently leave the thin destination missing or pointing
+   * at another account because only the v1 endpoint was checked.
+   */
+  async isThinDestinationReachableWithKey({
+    thinWebhookId,
+    restrictedKey,
+  }: {
+    thinWebhookId: string;
+    restrictedKey: StripeRestrictedKey;
+  }): Promise<
+    Result<boolean, InstanceType<typeof StripeWebhookManagerErrors.CantFetchEventDestinationError>>
+  > {
+    try {
+      const client = StripeClient.createFromRestrictedKey(restrictedKey);
+
+      await client.nativeClient.v2.core.eventDestinations.retrieve(thinWebhookId);
+
+      return ok(true);
+    } catch (e) {
+      if (e instanceof Stripe.errors.StripeInvalidRequestError && e.code === "resource_missing") {
+        this.logger.info("Thin event destination not found for given restricted key", {
+          thinWebhookId,
+        });
+
+        return ok(false);
+      }
+
+      this.logger.warn("Error checking if thin event destination is reachable", { error: e });
+
+      return err(
+        new CantFetchEventDestinationError("Error retrieving Stripe thin event destination", {
+          cause: e,
+        }),
+      );
+    }
+  }
+
+  /**
+   * Creates only the v2 thin-event destination for an existing configuration. Used when the v1
+   * webhook is still reachable on key rotation but the thin destination is missing (legacy config
+   * or deleted endpoint), so we do not create a duplicate v1 webhook.
+   */
+  async createThinEventDestination(
+    config: ThinEventDestinationConfig,
+    { appUrl, saleorApiUrl, appId }: { appUrl: string; saleorApiUrl: SaleorApiUrl; appId: string },
+  ): Promise<
+    Result<
+      { secret: string; id: string },
+      InstanceType<
+        | typeof StripeWebhookManagerErrors.CantCreateWebhookUrlError
+        | typeof StripeWebhookManagerErrors.CantCreateWebhookError
+      >
+    >
+  > {
+    const webhookUrl = this.buildWebhookUrl({ config, appUrl, saleorApiUrl, appId });
+
+    if (webhookUrl.isErr()) {
+      return err(webhookUrl.error);
+    }
+
+    const client = StripeClient.createFromRestrictedKey(config.restrictedKey);
+
+    try {
+      const thinDestination = await client.nativeClient.v2.core.eventDestinations.create({
+        name: `${config.name} (thin account events)`,
+        description: buildWebhookDescription(config.name),
+        type: "webhook_endpoint",
+        event_payload: "thin",
+        events_from: ["@self", "@accounts"],
+        enabled_events: supportedThinAccountEvents,
+        webhook_endpoint: { url: webhookUrl.value.toString() },
+        include: ["webhook_endpoint.signing_secret"],
+        metadata: {
+          saleorAppConfigurationId: config.configurationId,
+        },
+      });
+
+      const thinSecret = thinDestination.webhook_endpoint?.signing_secret;
+
+      if (!thinSecret) {
+        await client.nativeClient.v2.core.eventDestinations
+          .del(thinDestination.id)
+          .catch(() => undefined);
+        throw new InvalidDataError(
+          "Stripe did not return signing secret from thin event destination. This should not happen",
+        );
+      }
+
+      this.logger.info("Successfully created Stripe thin event destination", {
+        id: thinDestination.id,
+      });
+
+      return ok({ secret: thinSecret, id: thinDestination.id });
+    } catch (e) {
+      this.logger.warn("Error creating thin event destination", { error: e });
+
+      if (e instanceof InvalidDataError) {
+        captureException(e);
+
+        return err(new CantCreateWebhookError("Result from Stripe was unexpected"));
+      }
+
+      return err(
+        new CantCreateWebhookError("Error creating thin event destination", {
+          cause: e,
+        }),
+      );
+    }
+  }
+
+  private buildWebhookUrl({
+    config,
+    appUrl,
+    saleorApiUrl,
+    appId,
+  }: {
+    config: ThinEventDestinationConfig;
+    appUrl: string;
+    saleorApiUrl: SaleorApiUrl;
+    appId: string;
+  }) {
+    const webhookUrl = this.urlBuilder.buildUrl({
+      appUrl,
+      webhookParams: WebhookParams.createFromParams({
+        saleorApiUrl: saleorApiUrl,
+        configurationId: config.configurationId,
+        appId,
+      }),
+    });
+
+    if (webhookUrl.isErr()) {
+      captureException(
+        new CantCreateWebhookUrlError("Failed to build URL", {
+          cause: webhookUrl.error,
+        }),
+      );
+
+      return err(new CantCreateWebhookUrlError("Cant create URL"));
+    }
+
+    return ok(webhookUrl.value);
   }
 
   async updateWebhookDescription({
@@ -204,23 +362,10 @@ export class StripeWebhookManager {
     this.logger.debug("Will create Stripe webhook");
     const client = StripeClient.createFromRestrictedKey(config.restrictedKey);
 
-    const webhookUrl = this.urlBuilder.buildUrl({
-      appUrl,
-      webhookParams: WebhookParams.createFromParams({
-        saleorApiUrl: saleorApiUrl,
-        configurationId: config.configurationId,
-        appId,
-      }),
-    });
+    const webhookUrl = this.buildWebhookUrl({ config, appUrl, saleorApiUrl, appId });
 
     if (webhookUrl.isErr()) {
-      captureException(
-        new CantCreateWebhookUrlError("Failed to build URL", {
-          cause: webhookUrl.error,
-        }),
-      );
-
-      return err(new CantCreateWebhookUrlError("Cant create URL"));
+      return err(webhookUrl.error);
     }
 
     this.logger.debug("Resolved webhook url", {

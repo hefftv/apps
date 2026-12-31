@@ -20,6 +20,7 @@ describe("StripeWebhookManager", () => {
     vi.spyOn(stripeSdkMock.webhookEndpoints, "update");
     vi.spyOn(stripeSdkMock.v2.core.eventDestinations, "create");
     vi.spyOn(stripeSdkMock.v2.core.eventDestinations, "del");
+    vi.spyOn(stripeSdkMock.v2.core.eventDestinations, "retrieve");
 
     vi.spyOn(StripeClient, "createFromRestrictedKey").mockImplementation(
       () => new StripeClient(stripeSdkMock),
@@ -72,6 +73,107 @@ describe("StripeWebhookManager", () => {
         [CantFetchWebhookError: Stripe is down
         Error retrieving webhook]
       `);
+    });
+  });
+
+  describe("isThinDestinationReachableWithKey", () => {
+    it("Returns true when Stripe can retrieve the thin destination", async () => {
+      vi.mocked(stripeSdkMock.v2.core.eventDestinations.retrieve).mockResolvedValueOnce({
+        id: "ed_123",
+      } as unknown as Stripe.Response<Stripe.V2.Core.EventDestination>);
+
+      const result = await instance.isThinDestinationReachableWithKey({
+        thinWebhookId: "ed_123",
+        restrictedKey: mockedStripeRestrictedKey,
+      });
+
+      expect(result._unsafeUnwrap()).toBe(true);
+      expect(stripeSdkMock.v2.core.eventDestinations.retrieve).toHaveBeenCalledWith("ed_123");
+    });
+
+    it("Returns false when the thin destination is missing for that key", async () => {
+      vi.mocked(stripeSdkMock.v2.core.eventDestinations.retrieve).mockRejectedValueOnce(
+        new Stripe.errors.StripeInvalidRequestError({
+          message: "No such event destination",
+          type: "invalid_request_error",
+          code: "resource_missing",
+        }),
+      );
+
+      const result = await instance.isThinDestinationReachableWithKey({
+        thinWebhookId: "ed_123",
+        restrictedKey: mockedStripeRestrictedKey,
+      });
+
+      expect(result._unsafeUnwrap()).toBe(false);
+    });
+
+    it("Returns CantFetchEventDestinationError on any other Stripe failure", async () => {
+      vi.mocked(stripeSdkMock.v2.core.eventDestinations.retrieve).mockRejectedValueOnce(
+        new Error("Stripe is down"),
+      );
+
+      const result = await instance.isThinDestinationReachableWithKey({
+        thinWebhookId: "ed_123",
+        restrictedKey: mockedStripeRestrictedKey,
+      });
+
+      expect(result.isErr()).toBe(true);
+      expect(result._unsafeUnwrapErr()).toMatchObject({
+        _internalName: "StripeWebhookManagerErrors.CantFetchEventDestinationError",
+      });
+    });
+  });
+
+  describe("createThinEventDestination", () => {
+    it("Creates a thin destination without touching the v1 webhook", async () => {
+      vi.mocked(stripeSdkMock.v2.core.eventDestinations.create).mockResolvedValueOnce({
+        id: "ed_new",
+        webhook_endpoint: { signing_secret: "whsec_thin_new" },
+      } as unknown as Stripe.Response<Stripe.V2.Core.EventDestination>);
+
+      const result = await instance.createThinEventDestination(
+        {
+          configurationId: mockedConfigurationId,
+          name: "config name",
+          restrictedKey: mockedStripeRestrictedKey,
+        },
+        {
+          appUrl: "http://localhost:3000",
+          saleorApiUrl: mockedSaleorApiUrl,
+          appId: mockedSaleorAppId,
+        },
+      );
+
+      expect(result._unsafeUnwrap()).toStrictEqual({
+        id: "ed_new",
+        secret: "whsec_thin_new",
+      });
+      expect(stripeSdkMock.webhookEndpoints.create).not.toHaveBeenCalled();
+      expect(stripeSdkMock.v2.core.eventDestinations.create).toHaveBeenCalledOnce();
+    });
+
+    it("Cleans up the thin destination when Stripe omits the signing secret", async () => {
+      vi.mocked(stripeSdkMock.v2.core.eventDestinations.create).mockResolvedValueOnce({
+        id: "ed_bad",
+        webhook_endpoint: {},
+      } as unknown as Stripe.Response<Stripe.V2.Core.EventDestination>);
+
+      const result = await instance.createThinEventDestination(
+        {
+          configurationId: mockedConfigurationId,
+          name: "config name",
+          restrictedKey: mockedStripeRestrictedKey,
+        },
+        {
+          appUrl: "http://localhost:3000",
+          saleorApiUrl: mockedSaleorApiUrl,
+          appId: mockedSaleorAppId,
+        },
+      );
+
+      expect(result.isErr()).toBe(true);
+      expect(stripeSdkMock.v2.core.eventDestinations.del).toHaveBeenCalledWith("ed_bad");
     });
   });
 

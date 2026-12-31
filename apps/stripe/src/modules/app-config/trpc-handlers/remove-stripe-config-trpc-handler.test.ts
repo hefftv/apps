@@ -104,6 +104,7 @@ describe("RemoveStripeConfigTrpcHandler", () => {
 
     expect(webhookManager.removeWebhook).toHaveBeenCalledWith({
       webhookId: mockedStripeConfig.webhookId,
+      thinWebhookId: mockedStripeConfig.thinWebhookId,
       restrictedKey: mockedStripeConfig.restrictedKey,
     });
   });
